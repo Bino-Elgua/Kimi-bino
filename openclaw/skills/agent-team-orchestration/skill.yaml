@@ -1,0 +1,249 @@
+# Agent Team Orchestration Skill
+# Multi-agent spawning, messaging, and coordination
+# Path: ~/.openclaw/skills/agent-team-orchestration/skill.yaml
+
+skill:
+  id: "agent-team-orchestration"
+  name: "Agent Team Orchestration"
+  version: "2.6.0"
+  description: |
+    Manages a team of specialist agents: spawning, killing,
+    inter-agent messaging, task delegation, and lifecycle management.
+
+  author: "Aether Orchestra Team"
+  license: "MIT"
+
+  triggers:
+    - event: "orchestra.spawn_team"
+      action: "spawn_specialists"
+    - event: "agent.message"
+      action: "route_message"
+    - event: "agent.idle"
+      action: "check_kill_idle"
+    - event: "agent.error"
+      action: "handle_error"
+    - event: "cost.threshold"
+      action: "optimize_team"
+
+  actions:
+    spawn_specialists:
+      description: "Spawn needed specialist agents for a task"
+      parameters:
+        task_id: "string"
+        required_roles: "string[]"
+      steps:
+        - for_each: "required_roles"
+          steps:
+            - evaluate:
+                condition: "agents.exists(role == ${role} && status == 'idle')"
+                then:
+                  - action: "reuse_agent"
+                else:
+                  - action: "spawn_new_agent"
+                    parameters:
+                      role: "${role}"
+                      task_id: "${task_id}"
+        - emit_event:
+            event: "team.ready"
+            payload:
+              task_id: "${task_id}"
+              agents: "${spawned_agents}"
+
+    spawn_new_agent:
+      description: "Create a new agent instance"
+      parameters:
+        role: "string"
+        task_id: "string"
+      steps:
+        - load_template: "${role}"
+        - create_agent:
+            from_template: "${role}"
+            task_id: "${task_id}"
+            session_id: "${session.id}"
+        - add_to_team:
+            agent_id: "${new_agent.id}"
+            task_id: "${task_id}"
+        - emit_event:
+            event: "agent.spawned"
+            payload:
+              agent_id: "${new_agent.id}"
+              role: "${role}"
+
+    route_message:
+      description: "Route agent-to-agent messages"
+      parameters:
+        message: "object"
+      steps:
+        - validate:
+            schema: "agent_message"
+            data: "${message}"
+        - evaluate:
+            condition: "message.to_agent == 'broadcast'"
+            then:
+              - broadcast:
+                  to: "team.${message.task_id}"
+                  payload: "${message}"
+            else:
+              - send:
+                  to: "${message.to_agent}"
+                  payload: "${message}"
+        - log:
+            level: "debug"
+            message: "Message routed: ${message.type} from ${message.from_agent}"
+
+    check_kill_idle:
+      description: "Kill agents that have been idle too long"
+      parameters:
+        max_idle_sec: "number"
+      steps:
+        - query: "agents WHERE status == 'idle' && idle_time > ${max_idle_sec}"
+        - for_each: "idle_agent"
+          steps:
+            - evaluate:
+                condition: "idle_agent.tasks_completed > 0"
+                then:
+                  - action: "kill_agent"
+                    parameters:
+                      agent_id: "${idle_agent.id}"
+                      reason: "idle_timeout"
+                else:
+                  - action: "ping_agent"
+                    parameters:
+                      agent_id: "${idle_agent.id}"
+
+    kill_agent:
+      description: "Gracefully terminate an agent"
+      parameters:
+        agent_id: "string"
+        reason: "string"
+      steps:
+        - send_message:
+            to: "${agent_id}"
+            type: "system"
+            content: "ABORT: Agent termination requested. Reason: ${reason}"
+        - wait: 2000
+        - destroy_agent:
+            agent_id: "${agent_id}"
+        - emit_event:
+            event: "agent.killed"
+            payload:
+              agent_id: "${agent_id}"
+              reason: "${reason}"
+
+    handle_error:
+      description: "Handle agent errors and failures"
+      parameters:
+        agent_id: "string"
+        error: "object"
+      steps:
+        - log:
+            level: "error"
+            message: "Agent ${agent_id} error: ${error.message}"
+        - evaluate:
+            condition: "error.retryable && retry_count < 3"
+            then:
+              - action: "retry_agent_task"
+                parameters:
+                  agent_id: "${agent_id}"
+            else:
+              - action: "reassign_task"
+                parameters:
+                  from_agent: "${agent_id}"
+                  reason: "${error.message}"
+
+    retry_agent_task:
+      description: "Retry a failed agent task"
+      parameters:
+        agent_id: "string"
+      steps:
+        - read_state:
+            agent_id: "${agent_id}"
+            key: "current_task"
+        - update_agent:
+            agent_id: "${agent_id}"
+            status: "working"
+        - send_message:
+            to: "${agent_id}"
+            type: "task_assignment"
+            content: "Retry with modified approach. Previous attempt failed."
+            payload: "${current_task}"
+
+    reassign_task:
+      description: "Reassign a task to a different agent"
+      parameters:
+        from_agent: "string"
+        reason: "string"
+      steps:
+        - read_state:
+            agent_id: "${from_agent}"
+            key: "current_task"
+        - find_agent:
+            role: "${current_task.required_role}"
+            status: "idle"
+            exclude: "${from_agent}"
+        - send_message:
+            to: "${new_agent.id}"
+            type: "task_assignment"
+            content: "Task reassigned. Previous agent failed: ${reason}"
+            payload: "${current_task}"
+        - update_agent:
+            agent_id: "${from_agent}"
+            status: "idle"
+            current_task: null
+
+    optimize_team:
+      description: "Optimize team when cost threshold approached"
+      parameters:
+        threshold_percent: "number"
+      steps:
+        - query: "agents WHERE status == 'idle'"
+        - evaluate:
+            condition: "idle_agents.count > 2"
+            then:
+              - for_each: "idle_agents[2:]"
+                steps:
+                  - action: "kill_agent"
+                    parameters:
+                      agent_id: "${agent.id}"
+                      reason: "cost_optimization"
+        - log:
+            level: "warn"
+            message: "Cost optimization: killed ${killed_count} idle agents"
+
+  messaging:
+    protocols:
+      - "websocket"
+      - "http_post"
+      - "internal_bus"
+
+    formats:
+      - name: "agent_message"
+        schema:
+          type: "object"
+          required: ["id", "from_agent", "type", "content", "timestamp"]
+          properties:
+            id: { type: "string" }
+            from_agent: { type: "string" }
+            to_agent: { type: ["string", "null"] }
+            type:
+              type: "string"
+              enum: ["task_assignment", "status_update", "question", "answer", "artifact", "qa_result", "heartbeat", "system"]
+            content: { type: "string" }
+            timestamp: { type: "number" }
+            task_id: { type: ["string", "null"] }
+            priority:
+              type: "string"
+              enum: ["low", "normal", "high", "urgent"]
+            payload: { type: "object" }
+
+  lifecycle:
+    spawn_timeout_ms: 30000
+    max_lifetime_minutes: 60
+    idle_kill_after_sec: 60
+    error_retry_max: 3
+    error_retry_backoff_ms: [1000, 2000, 4000]
+
+  quotas:
+    max_agents_per_task: 8
+    max_messages_per_minute: 120
+    max_broadcasts_per_minute: 10

@@ -1,0 +1,196 @@
+# OpenClaw Gateway Configuration
+# Place as: ~/.openclaw/config.yaml
+# Gateway runs on port 18789 by default
+
+gateway:
+  host: "0.0.0.0"
+  port: 18789
+  tls:
+    enabled: false
+    cert_path: ""
+    key_path: ""
+  cors:
+    enabled: true
+    origins:
+      - "http://localhost:5173"
+      - "http://localhost:3000"
+      - "https://aether-orchestra.app"
+  rate_limit:
+    requests_per_minute: 120
+    burst: 20
+
+# Authentication
+auth:
+  type: "api_key" # or "jwt", "oauth2"
+  api_keys:
+    - key: "${OC_API_KEY}"
+      name: "aether-orchestra-app"
+      scopes: ["orchestra", "agents", "sessions"]
+  jwt:
+    secret: "${OC_JWT_SECRET}"
+    issuer: "aether-orchestra"
+    expiry_hours: 24
+
+# Agent Configuration
+agents:
+  default_model: "openai/gpt-4.1"
+  max_concurrent: 16
+  spawn_timeout_ms: 30000
+  kill_idle_after_sec: 60
+  heartbeat_interval_ms: 5000
+  heartbeat_timeout_ms: 15000
+
+  # Agent personality templates
+  templates:
+    - id: "maestro"
+      name: "Maestro"
+      role: "orchestrator"
+      soul_path: "./agents/SOUL.md"
+      model: "openai/gpt-4.1"
+      temperature: 0.3
+      max_tokens: 4000
+      skills:
+        - "ralph-loop"
+        - "agent-team-orchestration"
+        - "planning"
+        - "coordination"
+
+    - id: "seeker"
+      name: "Seeker"
+      role: "researcher"
+      model: "openai/gpt-4.1"
+      temperature: 0.5
+      max_tokens: 4000
+      skills:
+        - "web_search"
+        - "data_analysis"
+        - "source_verification"
+
+    - id: "builder"
+      name: "Builder"
+      role: "coder"
+      model: "openai/gpt-4.1"
+      temperature: 0.2
+      max_tokens: 8000
+      skills:
+        - "code_generation"
+        - "testing"
+        - "debugging"
+
+    - id: "scribe"
+      name: "Scribe"
+      role: "writer"
+      model: "openai/gpt-4.1"
+      temperature: 0.7
+      max_tokens: 4000
+      skills:
+        - "copywriting"
+        - "technical_writing"
+        - "content_strategy"
+
+    - id: "visionary"
+      name: "Visionary"
+      role: "designer"
+      model: "openai/gpt-4.1"
+      temperature: 0.6
+      max_tokens: 4000
+      skills:
+        - "ui_design"
+        - "ux_research"
+        - "branding"
+
+    - id: "guardian"
+      name: "Guardian"
+      role: "qa_engineer"
+      model: "openai/gpt-4.1"
+      temperature: 0.2
+      max_tokens: 4000
+      skills:
+        - "testing"
+        - "security_audit"
+        - "code_review"
+
+    - id: "runner"
+      name: "Runner"
+      role: "executor"
+      model: "openai/gpt-4.1"
+      temperature: 0.2
+      max_tokens: 4000
+      skills:
+        - "deployment"
+        - "ci_cd"
+        - "monitoring"
+
+# Session / Orchestra Configuration
+orchestra:
+  ralph_loop:
+    enabled: true
+    interval_ms: 5000
+    max_iterations: 1000
+    auto_retry_failed: true
+    retry_max: 3
+
+  qa:
+    enabled: true
+    gate_before_complete: true
+    auto_assign_guardian: true
+
+  cost:
+    default_limit_usd: 50.0
+    alert_threshold_percent: 80
+    kill_on_exceed: true
+
+  artifacts:
+    storage_type: "local" # or "s3", "gcs", "azure"
+    local_path: "./artifacts"
+    max_size_mb: 50
+    allowed_extensions:
+      - ".md"
+      - ".txt"
+      - ".json"
+      - ".ts"
+      - ".tsx"
+      - ".js"
+      - ".py"
+      - ".html"
+      - ".css"
+      - ".png"
+      - ".jpg"
+      - ".svg"
+
+# Plugin Configuration
+plugins:
+  - name: "aether-orchestra"
+    path: "./plugins/aether-orchestra"
+    enabled: true
+    config:
+      websocket_broadcast: true
+      dashboard_json_updates: true
+      haptic_webhook: "http://localhost:5173/api/haptics"
+
+# Skills Registry
+skills:
+  directory: "./skills"
+  auto_load: true
+  hot_reload: true
+
+# Logging
+logging:
+  level: "info" # debug, info, warn, error
+  format: "json" # json, pretty
+  file: "./logs/openclaw.log"
+  max_size_mb: 100
+  max_files: 5
+
+# Metrics
+metrics:
+  enabled: true
+  prometheus_port: 9090
+  export_interval_sec: 15
+
+# WebSocket
+websocket:
+  enabled: true
+  ping_interval_ms: 30000
+  max_connections: 1000
+  message_rate_limit_per_sec: 10

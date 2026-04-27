@@ -1,0 +1,200 @@
+# Ralph Loop Skill
+# Autonomous heartbeat-driven task completion engine
+# Path: ~/.openclaw/skills/ralph-loop/skill.yaml
+
+skill:
+  id: "ralph-loop"
+  name: "Ralph Loop"
+  version: "2.6.0"
+  description: |
+    Persistent autonomous loop that manages tasks, tracks progress,
+    maintains implementation plans, and never stops until completion.
+    Inspired by the Ralph Loop pattern for agentic persistence.
+
+  author: "Aether Orchestra Team"
+  license: "MIT"
+
+  triggers:
+    - event: "orchestra.start"
+      action: "initialize_loop"
+    - event: "agent.complete"
+      action: "check_completion"
+    - event: "heartbeat.tick"
+      action: "run_iteration"
+    - schedule: "*/5 * * * * *"
+      action: "run_iteration"
+
+  actions:
+    initialize_loop:
+      description: "Set up loop state files for a new task"
+      steps:
+        - create_file: "tasks.md"
+          template: "tasks_template.md"
+        - create_file: "progress.md"
+          template: "progress_template.md"
+        - create_file: "IMPLEMENTATION_PLAN.md"
+          template: "plan_template.md"
+        - create_file: "HEARTBEAT.md"
+          template: "heartbeat_template.md"
+        - create_file: "MEMORY.md"
+          template: "memory_template.md"
+        - set_state:
+            loop_running: true
+            iteration: 0
+            last_heartbeat: "${now}"
+
+    run_iteration:
+      description: "Single loop iteration: check, plan, execute"
+      steps:
+        - read_file: "tasks.md"
+          store_as: "current_tasks"
+        - read_file: "progress.md"
+          store_as: "current_progress"
+        - read_file: "MEMORY.md"
+          store_as: "current_memory"
+        - evaluate:
+            condition: "all_tasks_complete_and_qa_passed"
+            then:
+              - action: "finalize_loop"
+            else:
+              - action: "identify_blocked"
+              - action: "identify_ready"
+              - action: "delegate_ready"
+              - action: "update_heartbeat"
+
+    check_completion:
+      description: "Check if all subtasks are complete and QA passed"
+      steps:
+        - evaluate:
+            condition: "subtasks.all(status == 'complete') && subtasks.all(qa == 'passed')"
+            then:
+              - action: "finalize_loop"
+
+    finalize_loop:
+      description: "Clean up and mark complete"
+      steps:
+        - set_state:
+            loop_running: false
+            status: "complete"
+        - update_file: "progress.md"
+          append: "\n\n## Final Status: COMPLETE at ${now}"
+        - emit_event:
+            event: "orchestra.complete"
+            payload:
+              task_id: "${task.id}"
+              duration: "${elapsed}"
+              cost: "${total_cost}"
+        - kill_idle_agents:
+            max_idle_sec: 30
+
+    identify_blocked:
+      description: "Find blocked agents and attempt resolution"
+      steps:
+        - query: "agents WHERE status == 'blocked' || status == 'error'"
+        - for_each: "blocked_agent"
+          steps:
+            - action: "attempt_unblock"
+            - if_failed:
+                action: "escalate_to_orchestrator"
+
+    identify_ready:
+      description: "Find subtasks whose dependencies are met"
+      steps:
+        - query: "subtasks WHERE status == 'pending' && dependencies.all(complete)"
+        - store_as: "ready_subtasks"
+
+    delegate_ready:
+      description: "Assign ready subtasks to available agents"
+      steps:
+        - for_each: "ready_subtasks"
+          steps:
+            - find_agent:
+                role: "${subtask.required_role}"
+                status: "idle"
+            - send_message:
+                to: "${agent.id}"
+                type: "task_assignment"
+                payload: "${subtask}"
+            - update_file: "tasks.md"
+              modify_subtask:
+                id: "${subtask.id}"
+                status: "in_progress"
+                assigned_agent: "${agent.id}"
+
+    update_heartbeat:
+      description: "Write current state to heartbeat file"
+      steps:
+        - update_file: "HEARTBEAT.md"
+          replace_section: "Current Status"
+          content: |
+            - **Iteration**: ${iteration}
+            - **Timestamp**: ${now}
+            - **Active Agents**: ${active_agents.count}
+            - **Completed**: ${completed.count}
+            - **Blocked**: ${blocked.count}
+            - **Status**: ${global_status}
+        - increment_state:
+            iteration: 1
+
+  state:
+    loop_running: false
+    iteration: 0
+    global_status: "initializing"
+    active_agents: []
+    completed_agents: []
+    blocked_agents: []
+    last_heartbeat: null
+
+  templates:
+    tasks_template.md: |
+      # Task Orchestra
+      ## Main Task: ${task.title}
+      - ID: ${task.id}
+      - Status: initializing
+      - Created: ${now}
+
+      ## Subtasks
+      [Will be populated by orchestrator]
+
+    progress_template.md: |
+      # Progress Report
+      ## Overall: 0%
+      ## Subtasks: 0/0 complete
+      ## QA: 0/0 passed
+      ## Started: ${now}
+
+    plan_template.md: |
+      # Implementation Plan
+      ## Strategy
+      [To be written by orchestrator]
+
+      ## Execution Order
+      [To be populated]
+
+    heartbeat_template.md: |
+      # Heartbeat
+      ## Current Status
+      - **Iteration**: 0
+      - **Timestamp**: ${now}
+      - **Active Agents**: 0
+      - **Completed**: 0
+      - **Blocked**: 0
+      - **Status**: initializing
+
+    memory_template.md: |
+      # Memory
+      ## Context
+      Task: ${task.title}
+
+      ## Learnings
+      - [No learnings yet]
+
+      ## Decisions Log
+      - [${now}] Initialized
+
+  hooks:
+    pre_iteration:
+      - "log: 'Starting iteration ${iteration}'"
+    post_iteration:
+      - "log: 'Iteration ${iteration} complete'"
+      - "sleep: 5000"
